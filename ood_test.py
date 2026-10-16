@@ -20,8 +20,18 @@ import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Windows 终端默认 GBK 编码，打印 ✅ / ❌ 会直接抛 UnicodeEncodeError 让整个脚本崩掉
+# （这个 bug 导致本脚本此前从未成功跑完过）。强制把标准输出切到 UTF-8；
+# 在 Linux / macOS 上这行是空操作。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
 from src.inference.gguf_loader import GGUFClassifier
 from src.evaluation.metrics import EvalMetrics
+
+# 分布内基线：规则分类器在 387 条测试集上的**实测**准确率
+# 来源：python main.py --eval-rule（本次实测值，别写"约 53%"这种没依据的数）
+IN_DISTRIBUTION_ACC = 51.94
 
 # ============ 20 条 OOD 样本（人工标注正确意图） ============
 # 特点：口语化、带 emoji、英文混搭、指代不明、省略主语——增广规则没覆盖的
@@ -80,10 +90,28 @@ def main():
 
     print("\n" + "=" * 60)
     print(f"OOD 准确率: {correct}/{len(OOD_SAMPLES)} = {acc:.1f}%")
-    print(f"（对比：分布内测试集约 53% → 说明规则分类器在真实场景更崩）")
+    print(f"分布内基线: {IN_DISTRIBUTION_ACC:.1f}%（规则分类器，387 条测试集实测）")
+    delta = acc - IN_DISTRIBUTION_ACC
+    print(f"差值: {delta:+.1f} 个百分点")
+
+    # 结论必须依据实测差值，不能硬编码"更崩"。
+    # 实测结果是 OOD 55.0% 反而略高于分布内 51.94%——原先把结论写死成
+    # "说明规则分类器在真实场景更崩"是错的，会让自己在面试里讲出一个
+    # 和数据相反的结论。
+    if delta < -3:
+        print("→ OOD 明显更低：规则分类器在真实口语场景下泛化更差")
+    elif delta > 3:
+        print("→ OOD 反而更高。注意样本量只有 20 条、统计噪声大，")
+        print("  不足以得出「规则分类器在真实场景更好」的结论；")
+        print("  只能说该结论受样本量限制，要判断得先扩大 OOD 集。")
+    else:
+        print("→ 两者接近：规则分类器对口语化输入的鲁棒性没有明显下降。")
+        print("  但样本量仅 20 条，统计噪声大，不要过度解读。")
+
     print(f"\n各类 F1:")
     for cls, score in f1.items():
-        print(f"  {cls}: {score:.2%}")
+        mark = "   <<< 完全识别不出" if score == 0 else ""
+        print(f"  {cls}: {score:.2%}{mark}")
     print("=" * 60)
 
 

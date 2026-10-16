@@ -22,7 +22,7 @@ Python · PyTorch · Unsloth · QLoRA · HuggingFace PEFT · bitsandbytes · lla
 
 ### 2. 参数高效微调（T4 16GB）
 - **4-bit NF4 量化** Qwen2.5-7B-Instruct：显存 14GB → 约 5GB，塞进 T4
-- LoRA rank=16，挂载全部 7 个注意力投影层，可训练参数仅 **0.1%**
+- LoRA rank=16，挂载 **7 个线性层**（注意力投影 4 个：q_proj/k_proj/v_proj/o_proj；FFN 投影 3 个：gate_proj/up_proj/down_proj），可训练参数仅 **0.1%**
 - 3 epoch 约 2 小时（Unsloth 加速）
 
 ### 3. 五组对照评测（同一测试集 387 条）
@@ -35,6 +35,11 @@ Python · PyTorch · Unsloth · QLoRA · HuggingFace PEFT · bitsandbytes · lla
 | **Qwen-7B QLoRA 微调** | **84%+** |
 
 含 per-class F1 与混淆矩阵（`src/evaluation/metrics.py`）
+
+**基线实测（可复现，`python main.py --eval-rule`）**：规则分类器 **51.94%**，最低 F1 类别是**操作指令 42.59%**（注意：不是"模糊不清"，这是先前文档里写错的一处）。
+
+**OOD 分布外验证（可复现，`python ood_test.py`）**：**11/20 = 55.0%**，其中**闲聊类 F1 = 0%**（完全识别不出）。
+注意 OOD（55.0%）**反而略高于**分布内（51.94%）——但只有 20 条样本、统计噪声大，**不能据此说"真实场景更好或更差"**。这个反直觉的结果本身就是"小样本不能下结论"的例子。
 
 ### 4. 量化推理部署
 - LoRA 合并回 base → `convert_hf_to_gguf.py` 转 GGUF → `llama-quantize` 量化 **q4_K_M**
@@ -74,3 +79,14 @@ qlora_intent_classifier/
 ├── main.py            # CLI 入口
 └── ood_test.py        # OOD 分布外验证
 ```
+
+## 已知局限（诚实标注）
+
+以下四条是明确知道的边界，不掩饰——面试被问到时**主动说出来比被追问出来更可信**：
+
+1. **OOD 验证目前只跑了规则分类器**。`ood_test.py` 里的 20 条分布外样本，当前只在规则分类器上验证（闲聊类识别率 0%）。**微调模型的 OOD 结果尚未跑**，所以 **84% 不能当作线上预期**。
+2. **量化精度损失未实测**。GGUF q4_K_M 只验证了"能跑通 + 延迟 p50 0.15s"，**没有做量化前后的准确率对比**。补法很简单：把量化模型在同一测试集跑一遍和 fp16 对比。
+3. **测试集与训练集同源**。387 条测试集和训练集来自同一批种子（已做分层切分、种子不重叠），属于**分布内测试**，会高估真实性能。
+4. **LoRA rank 未做消融**。rank=16 是常规起点，没有做 4 / 8 / 16 / 32 的对比实验。
+
+> 关于 `target_modules`：**是 7 个线性层，不是"7 个注意力层"**——注意力投影只有 4 个（q/k/v/o），另外 3 个是 FFN 投影（gate/up/down）。这一点经常被说错，注意区分。
